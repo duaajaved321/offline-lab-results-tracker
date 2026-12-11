@@ -1,14 +1,14 @@
 """
 Offline Medical Lab Report Tracker — Streamlit Dashboard (`app.py`)
 ===================================================================
-100% offline Python UI built with Streamlit, Matplotlib, and Pandas
-(no external APIs and no custom HTML/CSS/JavaScript).
+Local-first Python UI built with Streamlit, Matplotlib, and Pandas.
+The optional quantized Qwen fallback runs locally and is disabled by default.
 
 Features:
 - Sidebar: Live SQLite database statistics (Total Patients, Total Reports, Pending Reviews)
 - Tab 1 (Upload & Ingest): PDF upload or local folder ingestion with matcher mode
   toggle (`Rule-Based (Recommended)` or `ML`) and 3-layer parser summary
-  (`rules`, `universal`, `local_llm`)
+  (`rules`, `universal`, `local_qwen`)
 - Tab 2 (Review Queue): Editable `st.text_input` header fields (`full_name`,
   `patient_id`, `dob`, `sex`, `report_date`) side-by-side with the candidate patient
   before linking to an existing patient or creating a new patient
@@ -348,12 +348,12 @@ def render_ingest_summary(summary: dict[str, Any]) -> None:
     c3.metric("Sent to Review Queue", summary["sent_to_review"])
     c4.metric("Errors", summary["errors"])
 
-    layers = summary.get("parser_layers", {"rules": 0, "universal": 0, "local_llm": 0})
+    layers = summary.get("parser_layers", {"rules": 0, "universal": 0, "local_qwen": 0})
     st.info(
         f"**Parser Layers Executed:** "
         f"`rules` (Layer 1): **{layers.get('rules', 0)}** | "
         f"`universal` (Layer 2): **{layers.get('universal', 0)}** | "
-        f"`local_llm` (Layer 3 Ollama): **{layers.get('local_llm', 0)}**"
+        f"`local_qwen` (Layer 3 Ollama): **{layers.get('local_qwen', 0)}**"
     )
 
     if summary["errors"] > 0:
@@ -393,7 +393,7 @@ def render_tab_upload() -> None:
     st.header("Upload & Ingest Lab Reports")
     st.write(
         "Ingest clinical lab PDFs completely offline through our **3-layer smart parser** "
-        "(`rules` -> `universal` layout-agnostic reader -> optional `local_llm` Ollama backup). "
+        "(`rules` -> `universal` layout-agnostic reader -> optional `local_qwen` Ollama backup). "
         "Exact duplicates are skipped via SHA-256 hashing, and ambiguous matches go to the Review Queue."
     )
 
@@ -426,7 +426,7 @@ def render_tab_upload() -> None:
                     "skipped_duplicates": 0,
                     "sent_to_review": 0,
                     "errors": 0,
-                    "parser_layers": {"rules": 0, "universal": 0, "local_llm": 0},
+                    "parser_layers": {"rules": 0, "universal": 0, "local_qwen": 0},
                     "details": [],
                 }
                 with st.spinner(f"Ingesting {len(uploaded_files)} uploaded PDF(s)..."):
