@@ -52,7 +52,7 @@ flowchart TD
 
 ### PDF extraction workflow
 
-The parser uses a fallback strategy instead of sending every document to an AI model.
+The parser uses a layered fallback strategy: deterministic parsing handles known and varied text-based layouts first, and the application includes an LLM-assisted local fallback for cases where those parsers cannot find the patient name or any result rows.
 
 ```mermaid
 flowchart TD
@@ -61,7 +61,7 @@ flowchart TD
     B -->|No| D[Layer 2: Universal parser]
     C --> E{Name or result rows missing?}
     D --> E
-    E -->|Yes| F[Layer 3: Optional quantized local Qwen]
+    E -->|Yes| F[Layer 3: LLM-assisted local Qwen fallback]
     E -->|No| G[Use extracted data]
     F --> H[Validate and send to human review]
     H --> G
@@ -70,7 +70,7 @@ flowchart TD
 
 - **Layer 1 — Known layouts:** Uses targeted table and regular-expression parsers for the three generated layouts.
 - **Layer 2 — Universal extraction:** Looks for patient fields and result tables in other text-based PDF layouts.
-- **Layer 3 — Local Qwen fallback (optional):** When enabled, downloads Qwen 2.5 1.5B Instruct in GGUF Q4_K_M format on first use. It runs locally through `llama-cpp-python` only when the first two layers cannot find a patient name or any result rows. Model weights are not stored in GitHub.
+- **Layer 3 — LLM-assisted local Qwen fallback:** The application includes Qwen 2.5 1.5B Instruct in GGUF Q4_K_M format as its LLM fallback. The model is downloaded on first local use. It runs locally through `llama-cpp-python` only when the first two layers cannot find a patient name or any result rows. Model weights are not stored in GitHub.
 
 The universal parser is a fallback for varied text-based PDFs, not a guarantee that every external PDF will parse correctly. Scanned image-only PDFs need OCR, which is not currently implemented.
 
@@ -78,7 +78,7 @@ The universal parser is a fallback for varied text-based PDFs, not a guarantee t
 
 | Decision | Why I chose it |
 |---|---|
-| Rules first, LLM last | Known layouts are faster and more predictable to parse with deterministic code. The LLM is only a fallback. |
+| Rules first, LLM last | Known layouts are faster and more predictable to parse with deterministic code. The integrated LLM fallback handles cases the deterministic parsers cannot resolve. |
 | Local-first processing | The application can run without cloud APIs and keeps document processing on the local machine. |
 | Canonical test names and units | Results from different labs are easier to compare when equivalent tests and units are normalized. |
 | Rule-based matching as the default | Patient identity errors can mix records between people. Transparent rules are easier to inspect and keep conservative guardrails. |
@@ -190,7 +190,7 @@ The evaluation splits the 25 synthetic patients into 15 training patients and 10
 - **Machine learning:** scikit-learn (Logistic Regression)
 - **Database:** SQLite
 - **Dashboard and charts:** Streamlit, Matplotlib
-- **Optional local LLM:** Qwen 2.5 1.5B Instruct GGUF (Q4_K_M) with llama.cpp
+- **LLM-assisted local fallback:** Qwen 2.5 1.5B Instruct GGUF (Q4_K_M) with llama.cpp
 - **Evaluation:** Jupyter Notebook
 
 ## Project structure
@@ -200,15 +200,15 @@ offline-lab-results-tracker/
 ├── app.py                  # Streamlit dashboard
 ├── eval.ipynb              # Evaluation and error analysis
 ├── requirements.txt        # Core Python dependencies
-├── requirements-local-llm.txt # Optional local model dependencies
+├── requirements-local-llm.txt # Local LLM runtime dependencies
 ├── data/
 │   ├── ground_truth.json   # Expected values for synthetic data
 │   └── synthetic_pdfs/     # Generated PDF reports
 ├── src/
 │   ├── generate_data.py    # Synthetic dataset generator
 │   ├── db.py               # SQLite schema and database helpers
-│   ├── parser.py           # Rule, universal, and optional Qwen parser
-│   ├── local_qwen.py       # Optional local GGUF runtime
+│   ├── parser.py           # Rule, universal, and LLM-assisted Qwen parser
+│   ├── local_qwen.py       # Local GGUF runtime for the LLM fallback
 │   └── download_qwen.py    # Download model to local cache
 │   ├── standardizer.py     # Test and unit standardization
 │   ├── matcher.py          # Rule-based and ML patient matching
@@ -240,9 +240,9 @@ python -m pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
-### 4. Optional: enable the local quantized Qwen fallback
+### 4. Run the integrated local LLM fallback
 
-The regular application does not need an LLM. Install the optional runtime:
+The application includes an LLM-assisted fallback. The hosted deployment keeps LLM inference disabled because of its resource requirements; to run this component locally, install its runtime dependencies:
 
 ```bash
 python -m pip install -r requirements-local-llm.txt
@@ -267,7 +267,7 @@ The Q4_K_M model file is approximately 1.12 GB. It is downloaded from the offici
 python src/download_qwen.py
 ```
 
-The model loads only when the parser needs the fallback. Leave `ENABLE_LOCAL_QWEN` unset or set it to `0` to run without the model. Any report using model-generated data is marked low-confidence and sent to the human review queue.
+The model loads when the parser needs the LLM fallback. `ENABLE_LOCAL_QWEN=1` activates local inference; this setting controls whether the LLM runs in the current environment, rather than whether the application includes the LLM component. Any report using model-generated data is marked low-confidence and sent to the human review queue.
 ### 5. Optional: regenerate the synthetic dataset
 
 ```bash
@@ -288,7 +288,7 @@ Open `eval.ipynb` in Jupyter and run its cells from top to bottom. The notebook 
 
 The Streamlit Community Cloud demo runs with `ENABLE_LOCAL_QWEN=0` (the default). The quantized model is intentionally disabled in the hosted demo because its approximately 1.12 GB model file, inference runtime, and application memory can exceed available resources or make startup unreliable. The dashboard, deterministic PDF parsers, database workflow, and review queue remain available online.
 
-To use Qwen, run the project locally and follow the setup above. This is a hosting-resource limitation, not a missing feature in the repository.
+The LLM component is part of the application, but hosted inference is disabled because the deployment environment does not provide sufficient resources for the approximately 1.12 GB model, its inference runtime, and the associated memory requirements. Run the application locally and follow the setup above to use the integrated LLM fallback. This is a deployment-resource limitation, not an optional or missing application feature.
 
 ## Current limitations and next steps
 
