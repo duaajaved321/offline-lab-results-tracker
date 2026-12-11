@@ -61,16 +61,16 @@ flowchart TD
     B -->|No| D[Layer 2: Universal parser]
     C --> E{Name or result rows missing?}
     D --> E
-    E -->|Yes| F[Layer 3: Optional local Ollama model]
+    E -->|Yes| F[Layer 3: Optional quantized local Qwen]
     E -->|No| G[Use extracted data]
-    F --> H[Validate and merge available fields]
+    F --> H[Validate and send to human review]
     H --> G
     G --> I[Standardized report]
 ```
 
 - **Layer 1 — Known layouts:** Uses targeted table and regular-expression parsers for the three generated layouts.
 - **Layer 2 — Universal extraction:** Looks for patient fields and result tables in other text-based PDF layouts.
-- **Layer 3 — Local LLM fallback:** Optionally calls Ollama with `qwen2.5:1.5b` when the universal parser cannot find a patient name or any result rows. It runs locally and can be skipped if Ollama is unavailable.
+- **Layer 3 — Local Qwen fallback (optional):** When enabled, downloads Qwen 2.5 1.5B Instruct in GGUF Q4_K_M format on first use. It runs locally through `llama-cpp-python` only when the first two layers cannot find a patient name or any result rows. Model weights are not stored in GitHub.
 
 The universal parser is a fallback for varied text-based PDFs, not a guarantee that every external PDF will parse correctly. Scanned image-only PDFs need OCR, which is not currently implemented.
 
@@ -190,7 +190,7 @@ The evaluation splits the 25 synthetic patients into 15 training patients and 10
 - **Machine learning:** scikit-learn (Logistic Regression)
 - **Database:** SQLite
 - **Dashboard and charts:** Streamlit, Matplotlib
-- **Optional local LLM:** Ollama with Qwen 2.5 1.5B
+- **Optional local LLM:** Qwen 2.5 1.5B Instruct GGUF (Q4_K_M) with llama.cpp
 - **Evaluation:** Jupyter Notebook
 
 ## Project structure
@@ -199,14 +199,17 @@ The evaluation splits the 25 synthetic patients into 15 training patients and 10
 offline-lab-results-tracker/
 ├── app.py                  # Streamlit dashboard
 ├── eval.ipynb              # Evaluation and error analysis
-├── requirements.txt        # Python dependencies
+├── requirements.txt        # Core Python dependencies
+├── requirements-local-llm.txt # Optional local model dependencies
 ├── data/
 │   ├── ground_truth.json   # Expected values for synthetic data
 │   └── synthetic_pdfs/     # Generated PDF reports
 ├── src/
 │   ├── generate_data.py    # Synthetic dataset generator
 │   ├── db.py               # SQLite schema and database helpers
-│   ├── parser.py           # Three-layer PDF parser
+│   ├── parser.py           # Rule, universal, and optional Qwen parser
+│   ├── local_qwen.py       # Optional local GGUF runtime
+│   └── download_qwen.py    # Download model to local cache
 │   ├── standardizer.py     # Test and unit standardization
 │   ├── matcher.py          # Rule-based and ML patient matching
 │   └── pipeline.py         # End-to-end ingestion pipeline
@@ -237,16 +240,34 @@ python -m pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
-### 4. Optional: enable the local LLM fallback
+### 4. Optional: enable the local quantized Qwen fallback
 
-Install and start [Ollama](https://ollama.com/), then pull the model:
+The regular application does not need an LLM. Install the optional runtime:
 
 ```bash
-ollama pull qwen2.5:1.5b
+python -m pip install -r requirements-local-llm.txt
 ```
 
-The application does not require Ollama for its normal operation.
+Enable the fallback before starting Streamlit.
 
+**Windows PowerShell**
+```powershell
+$env:ENABLE_LOCAL_QWEN="1"
+python -m streamlit run app.py
+```
+
+**macOS / Linux**
+```bash
+ENABLE_LOCAL_QWEN=1 python -m streamlit run app.py
+```
+
+The Q4_K_M model file is approximately 1.12 GB. It is downloaded from the official [Qwen GGUF repository](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) into the Hugging Face cache, not committed to this repository. To download it before starting the app:
+
+```bash
+python src/download_qwen.py
+```
+
+The model loads only when the parser needs the fallback. Leave `ENABLE_LOCAL_QWEN` unset or set it to `0` to run without the model. Any report using model-generated data is marked low-confidence and sent to the human review queue.
 ### 5. Optional: regenerate the synthetic dataset
 
 ```bash
@@ -262,6 +283,12 @@ python tests/test_step2.py
 ### 7. Re-run the evaluation notebook
 
 Open `eval.ipynb` in Jupyter and run its cells from top to bottom. The notebook expects the generated PDFs and `data/ground_truth.json` to be available.
+
+## Online deployment note
+
+The Streamlit Community Cloud demo runs with `ENABLE_LOCAL_QWEN=0` (the default). The quantized model is intentionally disabled in the hosted demo because its approximately 1.12 GB model file, inference runtime, and application memory can exceed available resources or make startup unreliable. The dashboard, deterministic PDF parsers, database workflow, and review queue remain available online.
+
+To use Qwen, run the project locally and follow the setup above. This is a hosting-resource limitation, not a missing feature in the repository.
 
 ## Current limitations and next steps
 

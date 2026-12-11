@@ -2,7 +2,7 @@
 End-to-End Lab Report Ingestion Pipeline (`src/pipeline.py`)
 ============================================================
 Connects SHA-256 duplicate hashing, 3-layer PDF parsing (`rules`, `universal`,
-`local_llm`), test/unit standardization, patient matching (Rule-Based or ML),
+`local_qwen`), test/unit standardization, patient matching (Rule-Based or ML),
 and SQLite persistence into two clean entry points:
 - `ingest_pdf(pdf_path, matcher_mode="rules", ...)`
 - `ingest_folder(folder_path, matcher_mode="rules", ...)`
@@ -204,7 +204,7 @@ def ingest_folder(
 ) -> dict[str, Any]:
     """
     Ingest all PDFs in `folder_path` sequentially and return an aggregate summary dict,
-    including counts per parser layer (`rules`, `universal`, `local_llm`).
+    including counts per parser layer (`rules`, `universal`, `local_qwen`).
     """
     folder = Path(folder_path)
     db.init_db(db_path)
@@ -223,7 +223,7 @@ def ingest_folder(
         "skipped_duplicates": 0,
         "sent_to_review": 0,
         "errors": 0,
-        "parser_layers": {"rules": 0, "universal": 0, "local_llm": 0},
+        "parser_layers": {"rules": 0, "universal": 0, "local_qwen": 0},
         "details": [],
     }
 
