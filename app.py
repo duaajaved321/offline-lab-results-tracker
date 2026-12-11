@@ -353,7 +353,7 @@ def render_ingest_summary(summary: dict[str, Any]) -> None:
         f"**Parser Layers Executed:** "
         f"`rules` (Layer 1): **{layers.get('rules', 0)}** | "
         f"`universal` (Layer 2): **{layers.get('universal', 0)}** | "
-        f"`local_qwen` (Layer 3 Ollama): **{layers.get('local_qwen', 0)}**"
+        f"`local_qwen` (Layer 3, optional local Qwen): **{layers.get('local_qwen', 0)}**"
     )
 
     if summary["errors"] > 0:
@@ -393,7 +393,7 @@ def render_tab_upload() -> None:
     st.header("Upload & Ingest Lab Reports")
     st.write(
         "Ingest clinical lab PDFs completely offline through our **3-layer smart parser** "
-        "(`rules` -> `universal` layout-agnostic reader -> optional `local_qwen` Ollama backup). "
+        "(`rules` -> `universal` layout-agnostic reader -> optional local Qwen fallback). "
         "Exact duplicates are skipped via SHA-256 hashing, and ambiguous matches go to the Review Queue."
     )
 
