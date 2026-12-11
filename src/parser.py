@@ -18,19 +18,17 @@ lab PDFs completely offline using a 3-layer architecture:
      stops before `Interpretation:`/`Limitations:`/`Explanation:-`/`Reference:`
      blocks, strips leading `H`/`L` flags, and matches clinical units.
 - Layer 3 (`parser_layer = "local_llm"`):
-  Optional local Ollama backup (`http://localhost:11434/api/generate`,
-  `model="qwen2.5:1.5b"`, `timeout=25`). Invoked ONLY when Layer 2 leaves
+  Optional local local Qwen backup (`http://localhost:11434/api/generate`,
+  `model="Qwen 2.5 1.5B GGUF (Q4_K_M)"`, `timeout=25`). Invoked ONLY when Layer 2 leaves
   `full_name` missing OR extracts `0` test rows; degrades gracefully if offline.
 """
 
 from datetime import datetime
 import hashlib
-import json
+import math
 from pathlib import Path
 import re
 from typing import Any
-import urllib.error
-import urllib.request
 
 import pdfplumber
 
@@ -840,115 +838,84 @@ def parse_universal_layer2(pages: list[Any]) -> tuple[dict[str, str | None], lis
 
 
 # ---------------------------------------------------------------------------
-# Layer 3: Local Ollama AI Backup (`qwen2.5:1.5b`, 100% Localhost)
+# Layer 3: Local local Qwen AI Backup (`Qwen 2.5 1.5B GGUF (Q4_K_M)`, 100% Localhost)
 # ---------------------------------------------------------------------------
 
 
-def _query_local_ollama_backup(
-    layout_text: str,
-    model: str = "qwen2.5:1.5b",
-    timeout: int = 25,
-) -> dict[str, Any] | None:
-    """
-    Call local Ollama (`http://localhost:11434/api/generate`) with trimmed
-    `layout=True` text to extract missing fields as JSON.
-    Returns parsed dict on success, or None if Ollama is not running / times out.
-    """
-    trimmed_text = layout_text.strip()[:3500]
-    if not trimmed_text:
+def local_qwen_enabled() -> bool:
+    """Return True only when the local quantized model is explicitly enabled."""
+    from local_qwen import is_enabled
+    return is_enabled()
+
+
+def _query_local_qwen_backup(layout_text: str) -> dict[str, Any] | None:
+    """Run optional local GGUF inference; failures preserve deterministic parsing."""
+    if not local_qwen_enabled():
         return None
-
-    prompt = (
-        "Extract patient details and numeric lab test results from the medical lab report text below. "
-        "Return ONLY valid JSON matching this schema:\n"
-        '{"full_name": "string or null", "patient_id": "string or null", '
-        '"dob": "YYYY-MM-DD or null", "sex": "Male or Female or null", '
-        '"report_date": "YYYY-MM-DD or null", '
-        '"results": [{"raw_test_name": "string", "value": 0.0, "unit": "string", '
-        '"ref_low": null, "ref_high": null}]}\n\n'
-        f"REPORT TEXT:\n{trimmed_text}"
-    )
-
-    payload = json.dumps(
-        {
-            "model": model,
-            "prompt": prompt,
-            "format": "json",
-            "stream": False,
-        }
-    ).encode("utf-8")
-
-    req = urllib.request.Request(
-        "http://localhost:11434/api/generate",
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = json.loads(resp.read().decode("utf-8", errors="replace"))
-            raw_json_str = body.get("response", "")
-            parsed = json.loads(raw_json_str)
-            return parsed if isinstance(parsed, dict) else None
-    except Exception:
+        from local_qwen import extract_report_with_qwen
+        return extract_report_with_qwen(layout_text)
+    except Exception as exc:
+        print(f"[Local Qwen] Fallback unavailable: {exc}")
         return None
 
 
-def _merge_ollama_backup(
-    headers: dict[str, str | None],
-    results: list[dict[str, Any]],
-    llm_data: dict[str, Any],
-) -> tuple[dict[str, str | None], list[dict[str, Any]], bool]:
-    """Fill missing header fields or empty test results from Layer-3 Ollama JSON."""
+def _merge_qwen_backup(headers, results, llm_data):
+    """Fill only missing fields and empty result lists from model output."""
     used_llm = False
     updated_headers = dict(headers)
-
-    for key in ("full_name", "patient_id", "sex"):
-        if not updated_headers.get(key) and isinstance(llm_data.get(key), str):
-            val = llm_data[key].strip()
-            if val and val.lower() not in MISSING_ID_TOKENS:
-                updated_headers[key] = val
+    for key in ("full_name", "patient_id"):
+        value = llm_data.get(key)
+        if not updated_headers.get(key) and isinstance(value, str):
+            cleaned = value.strip()
+            if cleaned and cleaned.lower() not in MISSING_ID_TOKENS:
+                updated_headers[key] = cleaned
                 used_llm = True
-
+    sex_value = llm_data.get("sex")
+    if not updated_headers.get("sex") and isinstance(sex_value, str):
+        normalized_sex = sex_value.strip().capitalize()
+        if normalized_sex in {"Male", "Female"}:
+            updated_headers["sex"] = normalized_sex
+            used_llm = True
     for date_key in ("dob", "report_date"):
-        if not updated_headers.get(date_key) and isinstance(llm_data.get(date_key), str):
-            norm_dt = normalize_date(llm_data[date_key])
-            if norm_dt:
-                updated_headers[date_key] = norm_dt
+        value = llm_data.get(date_key)
+        if not updated_headers.get(date_key) and isinstance(value, str):
+            normalized_date = normalize_date(value)
+            if normalized_date:
+                updated_headers[date_key] = normalized_date
                 used_llm = True
-
     updated_results = list(results)
     if not updated_results and isinstance(llm_data.get("results"), list):
-        for item in llm_data["results"]:
+        for item in llm_data["results"][:100]:
             if not isinstance(item, dict):
                 continue
-            r_name = str(item.get("raw_test_name") or "").strip()
+            name = str(item.get("raw_test_name") or "").strip()
+            unit = str(item.get("unit") or "").strip()
             try:
-                r_val = float(item["value"])
-            except (KeyError, TypeError, ValueError):
+                value = float(item["value"])
+            except (KeyError, TypeError, ValueError, OverflowError):
                 continue
-            if not r_name:
+            if not name or not unit or not math.isfinite(value):
                 continue
-
-            r_low = item.get("ref_low")
-            r_high = item.get("ref_high")
-            updated_results.append(
-                {
-                    "raw_test_name": r_name,
-                    "value": r_val,
-                    "unit": str(item.get("unit") or "").strip(),
-                    "ref_low": float(r_low) if isinstance(r_low, (int, float)) else None,
-                    "ref_high": float(r_high) if isinstance(r_high, (int, float)) else None,
-                }
-            )
+            def finite_bound(raw):
+                try:
+                    number = float(raw)
+                except (TypeError, ValueError, OverflowError):
+                    return None
+                return number if math.isfinite(number) else None
+            low = finite_bound(item.get("ref_low"))
+            high = finite_bound(item.get("ref_high"))
+            if low is not None and high is not None and low > high:
+                low, high = None, None
+            updated_results.append({
+                "raw_test_name": name, "value": value, "unit": unit,
+                "ref_low": low, "ref_high": high,
+            })
         if updated_results:
             used_llm = True
-
     return updated_headers, updated_results, used_llm
 
 
-# ---------------------------------------------------------------------------
 # Public Entry Points (Single PDF & Folder Batch Parsing)
 # ---------------------------------------------------------------------------
 
@@ -959,7 +926,7 @@ def parse_pdf(pdf_path: Path | str) -> dict[str, Any]:
     through the 3-layer smart parser:
     - Layer 1 (`rules`): Exact parsers for known synthetic Layouts A, B, and C
     - Layer 2 (`universal`): Layout-agnostic header, dynamic table, and borderless reader
-    - Layer 3 (`local_llm`): Local Ollama `qwen2.5:1.5b` backup if `full_name` or `results` missing
+    - Layer 3 (`local_qwen`): Local local Qwen `Qwen 2.5 1.5B GGUF (Q4_K_M)` backup if `full_name` or `results` missing
     """
     path = Path(pdf_path)
     if path.is_dir():
@@ -997,15 +964,16 @@ def parse_pdf(pdf_path: Path | str) -> dict[str, Any]:
             parser_layer = "universal"
             headers, results, layout_text = parse_universal_layer2(pdf.pages)
 
-        # Layer 3: Local Ollama AI Backup ONLY if full_name is missing OR 0 tests found
-        if not headers.get("full_name") or len(results) == 0:
-            llm_json = _query_local_ollama_backup(layout_text)
+        # Layer 3: Optional local Qwen fallback, only when extraction is incomplete.
+        if (not headers.get("full_name") or len(results) == 0) and local_qwen_enabled():
+            llm_json = _query_local_qwen_backup(layout_text)
             if llm_json is not None:
-                headers, results, used_llm = _merge_ollama_backup(headers, results, llm_json)
+                headers, results, used_llm = _merge_qwen_backup(headers, results, llm_json)
                 if used_llm:
-                    parser_layer = "local_llm"
+                    parser_layer = "local_qwen"
 
-        low_confidence = (not bool(headers.get("full_name"))) or (len(results) == 0)
+        # Model-assisted reports always require human review before ingestion.
+        low_confidence = (not bool(headers.get("full_name"))) or (len(results) == 0) or parser_layer == "local_qwen"
 
     return {
         "file_name": path.name,
