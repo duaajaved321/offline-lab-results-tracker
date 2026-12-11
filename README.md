@@ -4,6 +4,12 @@ An offline Python application that turns medical lab-report PDFs into structured
 
 **Built as a final AI/ML internship project.**
 
+## Live demo
+
+Try the hosted Streamlit application: **[Open Offline Medical Lab Results Tracker](https://offline-lab-results-tracker.streamlit.app/)**
+
+The hosted demo runs with the local Qwen inference component disabled because of deployment resource limits. See [Online deployment note](#online-deployment-note) for details.
+
 The system combines PDF parsing, data standardization, patient matching, SQLite storage, and a Streamlit dashboard. It is designed to run locally without sending patient documents to cloud APIs.
 
 > **Project scope:** This is an engineering prototype built and evaluated with synthetic data. It is not a diagnostic tool and is not approved for clinical use.
