@@ -17,10 +17,11 @@ lab PDFs completely offline using a 3-layer architecture:
   3. Multi-page borderless fallback (`page.extract_text(layout=True)`) that
      stops before `Interpretation:`/`Limitations:`/`Explanation:-`/`Reference:`
      blocks, strips leading `H`/`L` flags, and matches clinical units.
-- Layer 3 (`parser_layer = "local_llm"`):
-  Optional local local Qwen backup (`http://localhost:11434/api/generate`,
-  `model="Qwen 2.5 1.5B GGUF (Q4_K_M)"`, `timeout=25`). Invoked ONLY when Layer 2 leaves
-  `full_name` missing OR extracts `0` test rows; degrades gracefully if offline.
+- Layer 3 (`parser_layer = "local_qwen"`):
+  Optional local Qwen 2.5 1.5B Instruct GGUF (Q4_K_M), loaded through
+  `llama-cpp-python` only when `ENABLE_LOCAL_QWEN=1` and Layer 2 leaves
+  `full_name` missing OR extracts `0` test rows. The model is downloaded
+  into the local Hugging Face cache on first use.
 """
 
 from datetime import datetime
