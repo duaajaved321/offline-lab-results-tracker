@@ -1,106 +1,288 @@
-# Offline Medical Lab Report Tracker
+# Offline Medical Lab Results Tracker
 
-A **100% offline Python** medical lab report ingestion, standardization, patient entity-resolution, and longitudinal trend-monitoring system. Built with pure `pdfplumber`, `sqlite3`, `scikit-learn`, `pandas`, `matplotlib`, and `streamlit` — zero external cloud APIs and zero custom HTML/CSS/JS.
+An offline Python application that turns medical lab-report PDFs into structured records, organizes results by patient, and shows how lab values change over time.
 
----
+**Built as a final AI/ML internship project.**
 
-## Key Capabilities
+The system combines PDF parsing, data standardization, patient matching, SQLite storage, and a Streamlit dashboard. It is designed to run locally without sending patient documents to cloud APIs.
 
-1. **3-Layer Smart PDF Parser (`src/parser.py`)**
-   - **Layer 1 (`rules`):** Fast, exact table and regex parsers for known hospital templates (City General, Metro Clinical, Apex Medical).
-   - **Layer 2 (`universal`):** Layout-agnostic reader for unseen real-world clinical PDFs — parses flexible Page-1 headers (`Name`, `UHID`/`MR No.`/`Lab Id`, `Age / Sex` formats like `29 Y / F` or `Male / 41 Y 01-Feb-1982`, and `Report Date`/`Approved On`/`Printed On`), dynamically detects column order across multi-page tables while skipping non-result guideline tables, and includes a multi-page borderless fallback that stops before `Interpretation:` / `Limitations:` / `Explanation:-` / `Reference:` commentary.
-   - **Layer 3 (`local_llm`):** Optional localhost Ollama backup (`qwen2.5:1.5b` at `http://localhost:11434/api/generate`) invoked **only** if Layer 2 leaves `full_name` missing or extracts `0` test rows. Skips gracefully without errors if Ollama is offline.
-2. **Clinical Test & Unit Standardizer (`src/standardizer.py`)**
-   - Maps common test aliases (`A1C`, `FBS`, `fasting blood sugar`, `cholesterol`, `direct ldl`, `creatinine, serum`, `Hgb`, `SGPT`, `SGOT`, etc.) to 12 canonical test names while preserving additional real-world analytes.
-   - Normalizes unit aliases (`gm/dL` $\rightarrow$ `g/dL`, `mm/1hr` $\rightarrow$ `mm/hr`, `X 10³ / µL` $\rightarrow$ `x10^3/uL`) and converts alternate units (`mmol/L` $\rightarrow$ `mg/dL` for glucose/lipids, raw `/cmm` $\rightarrow$ `x10^3/uL` for WBC/Platelets) across values and reference ranges.
-3. **Safe Patient Entity Resolution (`src/matcher.py` & `src/pipeline.py`)**
-   - SHA-256 file-hash deduplication skips exact duplicate PDFs automatically.
-   - Supports **Rule-Based (Recommended)** and **ML (`LogisticRegression`)** matchers using 5 interpretable pairwise features (`exact_id_match`, `id_conflict`, `dob_match`, `name_similarity` via `difflib.SequenceMatcher`, `sex_match`), routing borderline matches to a human **Review Queue** to keep wrong merges at zero.
-4. **Interactive Streamlit Dashboard (`app.py`)**
-   - **Upload & Ingest:** Single/multi-PDF upload or batch folder ingestion with parser-layer tracking (`rules`, `universal`, `local_llm`).
-   - **Review Queue:** Side-by-side comparison with editable header fields (`full_name`, `patient_id`, `dob`, `sex`, `report_date`) before linking to an existing patient or creating a new patient.
-   - **Patient Trends:** Longitudinal Matplotlib charts with shaded green normal reference bands, red abnormal point markers, clinical worsening-trend alerts, and historical tables.
+> **Project scope:** This is an engineering prototype built and evaluated with synthetic data. It is not a diagnostic tool and is not approved for clinical use.
 
----
+## At a glance
 
-## Folder Structure
+- **102** synthetic PDF reports
+- **1,224** expected lab-result rows
+- **3** report layouts in the generated dataset
+- **25** synthetic patient profiles
+- **3-layer** PDF extraction strategy
+- **2** patient-matching approaches: rule-based and Logistic Regression
 
-```text
-Final Project/
-├── app.py                     # Pure-Python Streamlit dashboard (3 tabs + live DB sidebar)
-├── eval.ipynb                 # Reproducible evaluation notebook (extraction, matching, error analysis)
-├── requirements.txt           # Offline Python dependencies
-├── README.md                  # Project documentation
-├── data/
-│   ├── ground_truth.json      # Clean ground-truth metadata & 1,224 standardized records
-│   ├── lab_tracker.db         # SQLite database (patients, reports, results, review_queue)
-│   ├── ml_matcher.pkl         # Trained patient-split LogisticRegression matcher
-│   └── synthetic_pdfs/        # 102 multi-layout synthetic PDFs (with 28% realistic noise & 5 duplicates)
-├── src/
-│   ├── generate_data.py       # Synthetic patient, trend, messiness, and 3-layout PDF generator
-│   ├── db.py                  # SQLite schema & context-managed CRUD helpers
-│   ├── parser.py              # 3-layer smart PDF parser (rules -> universal -> local_llm)
-│   ├── standardizer.py        # Canonical test-name, unit, value & flag standardizer
-│   ├── matcher.py             # Rule-Based & ML patient matchers
-│   └── pipeline.py            # End-to-end PDF/folder ingestion pipeline
-└── tests/
-    └── test_step2.py          # Automated extraction & standardization verification suite
+## The problem
+
+Lab reports often arrive as PDFs, and different laboratories use different layouts, names, and units for the same tests. Manually organizing these reports makes it difficult to maintain a consistent patient history.
+
+This project automates the main steps:
+
+1. Read a lab-report PDF.
+2. Extract patient details and test results.
+3. Standardize test names and measurement units.
+4. Decide whether the report belongs to an existing patient.
+5. Save uncertain matches for human review.
+6. Store results and display patient trends.
+
+## How it works
+
+### End-to-end workflow
+
+```mermaid
+flowchart TD
+    A[Upload PDF or select a folder] --> B[Check file hash]
+    B -->|Already processed| C[Skip duplicate]
+    B -->|New file| D[Extract PDF content]
+    D --> E[Standardize test names and units]
+    E --> F[Match patient identity]
+    F -->|Confident match| G[Save report to SQLite]
+    F -->|New patient| H[Create patient and save report]
+    F -->|Uncertain match| I[Send to review queue]
+    G --> J[View patient history and trends]
+    H --> J
+    I --> K[Human reviews and resolves]
+    K --> J
 ```
 
+### PDF extraction workflow
+
+The parser uses a fallback strategy instead of sending every document to an AI model.
+
+```mermaid
+flowchart TD
+    A[PDF report] --> B{Known layout?}
+    B -->|Yes| C[Layer 1: Template and regex rules]
+    B -->|No| D[Layer 2: Universal parser]
+    C --> E{Name or result rows missing?}
+    D --> E
+    E -->|Yes| F[Layer 3: Optional local Ollama model]
+    E -->|No| G[Use extracted data]
+    F --> H[Validate and merge available fields]
+    H --> G
+    G --> I[Standardized report]
+```
+
+- **Layer 1 — Known layouts:** Uses targeted table and regular-expression parsers for the three generated layouts.
+- **Layer 2 — Universal extraction:** Looks for patient fields and result tables in other text-based PDF layouts.
+- **Layer 3 — Local LLM fallback:** Optionally calls Ollama with `qwen2.5:1.5b` when the universal parser cannot find a patient name or any result rows. It runs locally and can be skipped if Ollama is unavailable.
+
+The universal parser is a fallback for varied text-based PDFs, not a guarantee that every external PDF will parse correctly. Scanned image-only PDFs need OCR, which is not currently implemented.
+
+## Key engineering decisions
+
+| Decision | Why I chose it |
+|---|---|
+| Rules first, LLM last | Known layouts are faster and more predictable to parse with deterministic code. The LLM is only a fallback. |
+| Local-first processing | The application can run without cloud APIs and keeps document processing on the local machine. |
+| Canonical test names and units | Results from different labs are easier to compare when equivalent tests and units are normalized. |
+| Rule-based matching as the default | Patient identity errors can mix records between people. Transparent rules are easier to inspect and keep conservative guardrails. |
+| Human review queue | Ambiguous patient matches should be checked by a person instead of being silently merged. |
+| SQLite | A lightweight relational database is sufficient for this local prototype and avoids a separate database server. |
+| Synthetic data and ground truth | I can test extraction and matching against known expected values without publishing real patient information. |
+
+## Patient matching
+
+The application includes two approaches:
+
+**1. Rule-based matching (recommended default)**
+
+Uses patient ID, date of birth, name similarity, and sex to classify a candidate as:
+
+- `auto_match` — link to an existing patient.
+- `review` — ask a person to verify the match.
+- `new_patient` — create a separate patient record.
+
+**2. Logistic Regression matcher (experimental)**
+
+A scikit-learn Logistic Regression model uses five pairwise features:
+
+- Exact patient ID match
+- Patient ID conflict
+- Date-of-birth match
+- Name similarity
+- Sex match
+
+The model uses two probability thresholds to separate automatic matches, review cases, and new patients.
+
+### Matching decision flow
+
+```mermaid
+flowchart TD
+    A[Incoming report] --> B[Compare with existing patients]
+    B --> C[Calculate identity features]
+    C --> D{Matcher decision}
+    D -->|Auto match| E[Link to candidate patient]
+    D -->|Review| F[Human verification]
+    D -->|New patient| G[Create a separate patient]
+    F --> H[Link to existing patient or create new patient]
+```
+
+**Important evaluation finding:** The ML model performed well on the generated benchmark, but the notebook also exposes cases where it makes unsafe decisions. In particular, it can over-rely on matching date of birth and sex when patients share a birthday. It can also be less tolerant of a date-of-birth typo even when the ID and name match.
+
+For that reason, the rule-based matcher remains the default. The ML results are experimental and should not be interpreted as evidence that the model is safe for real patient identity decisions.
+
+## Data standardization and storage
+
+The standardization module:
+
+- Maps common lab-test aliases to canonical names.
+- Normalizes unit labels.
+- Converts supported units for selected tests, including glucose and lipid measurements.
+- Standardizes numeric values and reference ranges.
+- Preserves additional analytes that are not in the canonical alias list.
+
+SQLite stores the application data in four main tables:
+
+| Table | What it stores |
+|---|---|
+| `patients` | Patient details |
+| `reports` | Report metadata and file hashes |
+| `results` | Individual lab measurements |
+| `review_queue` | Reports waiting for identity verification |
+
+## Dashboard
+
+The Streamlit application has three main areas:
+
+1. **Upload & Ingest:** Upload one or more PDFs or process a local folder. View ingestion counts, parser layers, duplicates, and errors.
+2. **Review Queue:** Inspect extracted patient details, edit fields, and decide whether to link a report to an existing patient or create a new patient.
+3. **Patient Trends:** View historical lab results, reference ranges, flags, and trend charts.
+
+Trend indicators are simple reference-range and direction-of-change heuristics. They are not clinical deterioration predictions or medical advice.
+
+## Evaluation
+
+The notebook `eval.ipynb` evaluates extraction, standardization, duplicate detection, and patient matching using the generated dataset and its ground-truth file.
+
+### Extraction and standardization
+
+| Evaluation | Result |
+|---|---:|
+| Patient/header fields | 102 / 102 (100%) |
+| Standardized lab-result rows | 1,224 / 1,224 (100%) |
+| Exact duplicate PDFs detected | 5 / 5 |
+| False duplicate detections in this dataset | 0 |
+
+### Patient matching
+
+The evaluation splits the 25 synthetic patients into 15 training patients and 10 held-out patients. The pairwise benchmark contains 407 pairs. The sequential test stream contains 37 PDFs.
+
+| Benchmark | Matcher | Precision | Recall | F1 | Wrong merges in test |
+|---|---|---:|---:|---:|---:|
+| Held-out pairwise (407 pairs) | Rule-based | 1.000 | 0.878 | 0.935 | 0 |
+| Held-out pairwise (407 pairs) | Logistic Regression | 1.000 | 1.000 | 1.000 | 0 |
+| Sequential test stream (37 PDFs) | Rule-based | 1.000 | 0.963 | 0.981 | 0 |
+| Sequential test stream (37 PDFs) | Logistic Regression | 1.000 | 1.000 | 1.000 | 0 |
+
+**How to read these results:** They describe performance on this synthetic dataset only. They do not establish real-world accuracy. The notebook includes error analysis and deliberately constructed edge cases that reveal weaknesses not captured by the headline metrics.
+
+## Tech stack
+
+- **Language:** Python
+- **PDF processing:** pdfplumber
+- **Data processing:** pandas, NumPy
+- **Machine learning:** scikit-learn (Logistic Regression)
+- **Database:** SQLite
+- **Dashboard and charts:** Streamlit, Matplotlib
+- **Optional local LLM:** Ollama with Qwen 2.5 1.5B
+- **Evaluation:** Jupyter Notebook
+
+## Project structure
+
+```text
+offline-lab-results-tracker/
+├── app.py                  # Streamlit dashboard
+├── eval.ipynb              # Evaluation and error analysis
+├── requirements.txt        # Python dependencies
+├── data/
+│   ├── ground_truth.json   # Expected values for synthetic data
+│   └── synthetic_pdfs/     # Generated PDF reports
+├── src/
+│   ├── generate_data.py    # Synthetic dataset generator
+│   ├── db.py               # SQLite schema and database helpers
+│   ├── parser.py           # Three-layer PDF parser
+│   ├── standardizer.py     # Test and unit standardization
+│   ├── matcher.py          # Rule-based and ML patient matching
+│   └── pipeline.py         # End-to-end ingestion pipeline
+└── tests/
+    └── test_step2.py       # Extraction and standardization checks
+```
+
+## Run locally
+
+### 1. Get the project
+
+```bash
+git clone https://github.com/duaajaved321/offline-lab-results-tracker.git
+cd offline-lab-results-tracker
+```
+
+### 2. Install dependencies
+
+Use Python 3.11 or newer.
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+### 3. Start the dashboard
+
+```bash
+python -m streamlit run app.py
+```
+
+### 4. Optional: enable the local LLM fallback
+
+Install and start [Ollama](https://ollama.com/), then pull the model:
+
+```bash
+ollama pull qwen2.5:1.5b
+```
+
+The application does not require Ollama for its normal operation.
+
+### 5. Optional: regenerate the synthetic dataset
+
+```bash
+python src/generate_data.py
+```
+
+### 6. Run the verification script
+
+```bash
+python tests/test_step2.py
+```
+
+### 7. Re-run the evaluation notebook
+
+Open `eval.ipynb` in Jupyter and run its cells from top to bottom. The notebook expects the generated PDFs and `data/ground_truth.json` to be available.
+
+## Current limitations and next steps
+
+- The evaluation data is synthetic and uses three generated report layouts.
+- Scanned image-only PDFs are not supported yet; an OCR stage is a future improvement.
+- Patient matching needs broader, externally validated data and more identity-collision tests before real-world use.
+- The ML matcher is experimental; the rule-based matcher remains the default.
+- Database operations and review resolution need stronger transaction boundaries and failure-handling tests.
+- The application has not been validated for clinical use, regulatory compliance, or production security.
+
+## What this project demonstrates
+
+- Building an end-to-end Python data application.
+- Designing a multi-stage document extraction pipeline.
+- Applying data cleaning, standardization, and unit conversion.
+- Comparing rule-based logic with a classical machine-learning model.
+- Designing a human-in-the-loop workflow for uncertain predictions.
+- Persisting structured data with SQLite.
+- Evaluating a system with ground truth, metrics, and failure analysis.
+
 ---
 
-## Offline Setup
+**Author:** [Dua Javed](https://github.com/duaajaved321)
 
-1. Install Python dependencies (Python 3.11+):
-   ```powershell
-   python -m pip install -r requirements.txt
-   ```
-2. *(Optional — Layer 3 AI Backup only)* To enable local LLM fallback on unusual borderless PDFs where Layer 2 misses the name or rows, run Ollama locally with `qwen2.5:1.5b`:
-   ```powershell
-   ollama pull qwen2.5:1.5b
-   ```
-   The tracker runs 100% without Ollama installed or running.
-
----
-
-## How to Run
-
-- **1. Launch the Streamlit Dashboard:**
-  ```powershell
-  python -m streamlit run app.py
-  ```
-- **2. (Optional) Regenerate Synthetic Dataset & Ground Truth:**
-  ```powershell
-  python src/generate_data.py
-  ```
-- **3. Run CLI Batch Ingestion into SQLite:**
-  ```powershell
-  python src/pipeline.py
-  ```
-- **4. Run Extraction & Standardization Verification:**
-  ```powershell
-  python tests/test_step2.py
-  ```
-- **5. Re-execute the Evaluation Notebook:**
-  ```powershell
-  python -m nbconvert --to notebook --execute --inplace eval.ipynb
-  ```
-
----
-
-## Evaluation Summary (`eval.ipynb`)
-
-- **Extraction & Standardization (102 PDFs / 1,224 Test Rows across Layouts A, B, C):**
-  - Header Fields (`Patient ID`, `Patient Name`, `DOB`, `Sex`, `Report Date`): **102/102 (100.0%)**
-  - Canonical Test Names, Converted Numeric Values (`mmol/L` $\rightarrow$ `mg/dL`), and Units: **1,224/1,224 (100.0%)**
-  - SHA-256 Exact Duplicate Detection: **102/102 (100.0%)** (`5/5` duplicates caught, `0` false duplicates)
-- **Patient Matching (Zero-Leakage Split: 15 Train Patients / 10 Held-Out Test Patients):**
-
-| Benchmark | Matcher | Precision | Recall | F1 | Wrong Merges (FP) | Review Queue |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Held-Out Pairwise (407 pairs)** | Rule-Based | 1.000 | 0.878 | 0.935 | **0** | 9 |
-| **Held-Out Pairwise (407 pairs)** | ML (`LogisticRegression`) | 1.000 | 1.000 | 1.000 | **0** | 0 |
-| **Sequential Test Stream (37 PDFs)** | Rule-Based | 1.000 | 0.963 | 0.981 | **0** | 1 |
-| **Sequential Test Stream (37 PDFs)** | ML (`LogisticRegression`) | 1.000 | 1.000 | 1.000 | **0** | 0 |
-
-- **Key Takeaway:** `MLMatcher` recovers recall on reports with missing MRNs and dropped middle names, while `RuleBasedMatcher` remains safer under single-digit DOB typos and shared-birthday collisions where small-sample ML over-weights `dob_match`.
