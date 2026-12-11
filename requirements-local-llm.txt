@@ -1,0 +1,4 @@
+# Optional dependencies for local quantized Qwen fallback.
+-r requirements.txt
+llama-cpp-python>=0.3.8
+huggingface-hub>=0.27.0
